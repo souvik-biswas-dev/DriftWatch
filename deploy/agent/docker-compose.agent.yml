@@ -1,0 +1,16 @@
+# Run this on the server that runs YOUR containers (not the DriftWatch server):
+#   DRIFTWATCH_URL=https://api.example.com DRIFTWATCH_AGENT_KEY=dw_... \
+#     docker compose -f docker-compose.agent.yml up -d
+services:
+  driftwatch-agent:
+    image: driftwatch-agent   # docker build -f agent.Dockerfile -t driftwatch-agent driftwatch/backend
+    restart: unless-stopped
+    user: root                # needed to read the docker socket (the agent only does read-only GETs)
+    environment:
+      DRIFTWATCH_URL: ${DRIFTWATCH_URL:?}
+      DRIFTWATCH_AGENT_KEY: ${DRIFTWATCH_AGENT_KEY:?}
+      # Hosts running several stacks: watch just one, otherwise every other
+      # container shows up as "extra".
+      # DRIFTWATCH_COMPOSE_PROJECT: myapp
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro

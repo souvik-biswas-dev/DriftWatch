@@ -1,34 +1,15 @@
-# syntax=docker/dockerfile:1
-# DriftWatch agent — runs on the user's own host next to their Docker daemon.
-#
-# Build from the backend/ directory:
+# DriftWatch agent — runs next to Docker and pushes container state to the backend.
 #   docker build -f agent.Dockerfile -t driftwatch-agent .
-#
-# Run:
-#   docker run -d --name driftwatch-agent --restart unless-stopped \
-#     -v /var/run/docker.sock:/var/run/docker.sock:ro \
-#     -e DRIFTWATCH_URL=https://your-backend \
-#     -e DRIFTWATCH_AGENT_KEY=dw_... \
-#     driftwatch-agent
-
-FROM node:22-alpine AS build
+FROM golang:1.22-alpine AS build
 WORKDIR /src
+COPY . .
+RUN go mod tidy
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/agent ./cmd/agent
 
-COPY package.json package-lock.json* ./
-RUN npm ci
-
-COPY tsconfig.json ./
-COPY src ./src
-RUN npm run build && npm ci --omit=dev
-
-FROM node:22-alpine
-WORKDIR /app
-
-COPY --from=build /src/node_modules ./node_modules
-COPY --from=build /src/dist ./dist
-COPY package.json ./
-
-ENV NODE_ENV=production
-
-# The agent only reads; it never writes to the socket. Mount it read-only.
-CMD ["node", "dist/agent/main.js"]
+# Root is required to read /var/run/docker.sock (owned by root:docker). The
+# agent only performs read-only GET calls (list + inspect).
+FROM gcr.io/distroless/static-debian12
+COPY --from=build /out/agent /agent
+# The agent never reports itself as an "extra container".
+LABEL driftwatch.ignore="true"
+ENTRYPOINT ["/agent"]

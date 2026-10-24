@@ -34,14 +34,17 @@
 		'http://localhost:8080';
 
 	$: agentRunCommand =
-		`# Download the agent (one-time)\n` +
+		`# 1) Get the agent (pick one)\n` +
+		`#    a) release binary (published by the repo's release workflow):\n` +
 		`curl -fsSL https://github.com/souvik-biswas-dev/DriftWatch/releases/latest/download/driftwatch-agent-linux-amd64 \\\n` +
-		`  -o driftwatch-agent && chmod +x driftwatch-agent\n\n` +
-		`# Run it (keep alive with nohup)\n` +
+		`  -o driftwatch-agent && chmod +x driftwatch-agent\n` +
+		`#    b) or build from source (needs Go 1.22+):\n` +
+		`#    (cd driftwatch/backend && go build -o ../../driftwatch-agent ./cmd/agent)\n\n` +
+		`# 2) Run it. Optional: add  DRIFTWATCH_COMPOSE_PROJECT=<compose project>  to watch only one stack,\n` +
+		`#    otherwise every container on the host that is not in your compose file shows up as "extra".\n` +
 		`nohup env \\\n` +
-		`  DRIFTWATCH_URL="${apiBase}" \\\n` +
-		`  DRIFTWATCH_AGENT_KEY="${newAgentKey}" \\\n` +
-		`  SCAN_INTERVAL=30s \\\n` +
+		`  DRIFTWATCH_URL=\"${apiBase}\" \\\n` +
+		`  DRIFTWATCH_AGENT_KEY=\"${newAgentKey}\" \\\n` +
 		`  ./driftwatch-agent > driftwatch-agent.log 2>&1 &`;
 
 	async function openDialog() {

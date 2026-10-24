@@ -1,65 +1,20 @@
-# Render.com deployment manifest for the DriftWatch backend.
-#
-# Usage:
-#   1. Push this repo to GitHub.
-#   2. In Render, create a new "Blueprint" pointing at this file.
-#   3. Render will provision the service. Set the `sync: false` secrets in
-#      the Render dashboard before the first deploy.
-
 services:
   - type: web
     name: driftwatch-backend
     runtime: docker
-    plan: starter
-    region: oregon
-    dockerfilePath: ./backend/Dockerfile
-    dockerContext: ./backend
+    dockerfilePath: ./Dockerfile
+    plan: free
     healthCheckPath: /health
-    autoDeploy: true
-
     envVars:
-      - key: PORT
-        value: "8080"
-
-      # Connection strings — set these in the Render dashboard, not here.
-      - key: DATABASE_URL
-        sync: false
-      - key: REDIS_URL
-        sync: false
-
-      # Third-party API keys.
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: GITHUB_TOKEN
-        sync: false
-      - key: DISCORD_WEBHOOK_URL
-        sync: false
-
-      # Server-side secrets — let Render generate strong random values.
-      - key: JWT_SECRET
-        generateValue: true
-      - key: WEBHOOK_SECRET
-        generateValue: true
-
-      # Encrypts users' per-project GitHub tokens at rest (AES-256-GCM).
-      # Required for multi-user; without it tokens are stored in plaintext.
-      - key: ENCRYPTION_KEY
-        generateValue: true
-
-      # Comma-separated list of CORS origins. Set this to your deployed
-      # Cloudflare Pages dashboard URL in the Render dashboard after Part 3.
-      - key: ALLOWED_ORIGIN
-        sync: false
-
-      # GitHub OAuth (sign-in) — create an OAuth App and set these in the
-      # Render dashboard. Callback URL must be <BACKEND_URL>/api/auth/github/callback.
-      - key: GITHUB_OAUTH_CLIENT_ID
-        sync: false
-      - key: GITHUB_OAUTH_CLIENT_SECRET
-        sync: false
-      # Dashboard URL the OAuth callback returns users to (your Pages URL).
-      - key: DASHBOARD_URL
-        sync: false
-      # This service's own external URL (e.g. https://driftwatch-xxxx.onrender.com).
-      - key: BACKEND_URL
-        sync: false
+      - { key: PORT, value: "8080" }
+      - { key: DATABASE_URL, sync: false }
+      - { key: REDIS_URL, sync: false }
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: ENCRYPTION_KEY, sync: false }
+      - { key: GITHUB_OAUTH_CLIENT_ID, sync: false }
+      - { key: GITHUB_OAUTH_CLIENT_SECRET, sync: false }
+      - { key: BACKEND_URL, sync: false }
+      - { key: DASHBOARD_URL, sync: false }
+      - { key: ALLOWED_ORIGIN, sync: false }
+      - { key: WEBHOOK_SECRET, sync: false }
+      - { key: GEMINI_API_KEY, sync: false }

@@ -4,7 +4,7 @@ Three pieces, deployed independently:
 
 | Piece | Where | What it needs |
 |---|---|---|
-| Backend (Node/Express) + Postgres + Redis | your VPS, via this compose file | a domain pointed at the VPS, ports 80/443 open |
+| Backend (Go + Gin) + Postgres + Redis | your VPS, via this compose file | a domain pointed at the VPS, ports 80/443 open |
 | Dashboard (SvelteKit SPA) | Cloudflare Pages | the backend URL at build time |
 | Webhook worker (optional) | Cloudflare Workers | the backend URL + a shared secret |
 

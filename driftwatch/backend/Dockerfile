@@ -1,42 +1,16 @@
-# syntax=docker/dockerfile:1.6
-#
-# DriftWatch backend — multi-stage build.
-# Final image is node:22-alpine + dist/ + production deps.
-
-FROM node:22-alpine AS builder
+# DriftWatch backend — static Go binary in a distroless image.
+#   docker build -t driftwatch-backend .
+FROM golang:1.22-alpine AS build
 WORKDIR /src
+COPY . .
+# Commit go.sum (run `go mod tidy` once) for reproducible builds; tidy keeps this
+# working even if it is missing.
+RUN go mod tidy
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
 
-# Cache the dependency install independently from source changes.
-COPY package.json package-lock.json* ./
-RUN npm ci
-
-COPY tsconfig.json ./
-COPY src ./src
-RUN npm run build
-
-# Re-resolve node_modules with dev dependencies pruned.
-RUN npm ci --omit=dev
-
-# --- Runtime stage ---
-FROM node:22-alpine
-
-RUN apk add --no-cache tzdata wget \
-    && addgroup -S driftwatch \
-    && adduser -S -G driftwatch driftwatch
-
-WORKDIR /app
-COPY --from=builder /src/node_modules ./node_modules
-COPY --from=builder /src/dist ./dist
-COPY package.json ./
-COPY migrations ./migrations
-
-USER driftwatch:driftwatch
-
-ENV NODE_ENV=production
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/server /server
 ENV PORT=8080
 EXPOSE 8080
-
-HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-    CMD wget --quiet --tries=1 --spider http://localhost:${PORT}/health || exit 1
-
-CMD ["node", "dist/index.js"]
+USER nonroot:nonroot
+ENTRYPOINT ["/server"]

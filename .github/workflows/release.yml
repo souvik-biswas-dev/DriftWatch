@@ -1,0 +1,23 @@
+# Publishes the agent binaries that the dashboard's install command downloads:
+#   .../releases/latest/download/driftwatch-agent-linux-amd64
+name: release-agent
+on:
+  push:
+    tags: ['v*']
+permissions: { contents: write }
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: driftwatch/backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.22' }
+      - run: go mod tidy
+      - run: |
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags="-s -w" \
+              -o dist/driftwatch-agent-linux-$arch ./cmd/agent
+          done
+      - uses: softprops/action-gh-release@v2
+        with: { files: driftwatch/backend/dist/* }

@@ -1,9 +1,4 @@
-node_modules
-dist
-.env
-.env.*
-!.env.example
-*.log
 .git
-.vscode
-coverage
+*.md
+.env
+bin/
