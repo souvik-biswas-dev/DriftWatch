@@ -2,7 +2,7 @@
 
 Detects **configuration drift** between what your servers are *actually running* (Docker Engine) and what git says they *should* be running (`docker-compose.yml`), alerts you, and suggests the fix.
 
-**Stack:** Go + Gin · SvelteKit dashboard · Cloudflare Workers/Pages · Postgres (Neon) · Redis (Upstash) · Docker · optional Gemini.
+**Stack:** Go + Gin · SvelteKit dashboard · Cloudflare Workers/Pages · Postgres (Supabase/Neon) · Redis (Upstash) · Docker · optional Gemini.
 
 ```
  your server                        DriftWatch backend (Go + Gin)                 GitHub
@@ -75,13 +75,15 @@ Tests: `make test` (race detector on). Production deploy: see `deploy/README.md`
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | yes | Postgres (Neon works; pooled endpoints are supported) |
+| `DATABASE_URL` | yes | Postgres (Supabase session pooler or Neon; poolers are supported) |
 | `JWT_SECRET` | yes | signs session tokens |
 | `REDIS_URL` | recommended | Upstash `rediss://…`; empty ⇒ in-memory cache (single instance only) |
 | `ENCRYPTION_KEY` | recommended | AES-256-GCM for GitHub tokens + cached live state |
 | `GITHUB_OAUTH_CLIENT_ID/SECRET`, `BACKEND_URL`, `DASHBOARD_URL`, `ALLOWED_ORIGIN` | for sign-in | OAuth callback = `${BACKEND_URL}/api/auth/github/callback` |
 | `WEBHOOK_SECRET` | optional | shared with the Cloudflare worker |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | optional | AI summaries (rule-based otherwise) |
+| `GEMINI_API_KEY` | optional | AI summaries (rule-based otherwise) |
+| `GEMINI_MODEL` (`gemini-4-hydrogen`), `GEMINI_FALLBACK_MODEL` (`gemini-3.5-flash-lite`), `GEMINI_API` (`interactions` \| `generatecontent`) | optional | model selection; the fallback is tried if the primary fails |
+| `DB_MAX_CONNS` (5) | optional | Postgres pool size (keep small on Supabase free) |
 | `SCAN_INTERVAL` (60s), `AGENT_STALE_AFTER` (3m), `LOG_LEVEL`, `PORT` | optional | tuning |
 
 Agent: `DRIFTWATCH_URL`, `DRIFTWATCH_AGENT_KEY` (required); `DOCKER_HOST`, `DRIFTWATCH_COMPOSE_PROJECT`, `POLL_INTERVAL` (10s), `HEARTBEAT_INTERVAL` (45s).

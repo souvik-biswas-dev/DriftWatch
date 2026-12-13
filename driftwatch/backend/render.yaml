@@ -1,20 +1,27 @@
+# Reference Blueprint for the free-tier backend. The manual setup in SETUP.md
+# (New -> Web Service, Root Directory driftwatch/backend) is the documented path;
+# if you use this file, place it at the repo root and adjust paths/rootDir.
 services:
   - type: web
-    name: driftwatch-backend
+    name: driftwatch-api
     runtime: docker
-    dockerfilePath: ./Dockerfile
+    rootDir: driftwatch/backend
     plan: free
     healthCheckPath: /health
     envVars:
-      - { key: PORT, value: "8080" }
       - { key: DATABASE_URL, sync: false }
       - { key: REDIS_URL, sync: false }
       - { key: JWT_SECRET, generateValue: true }
       - { key: ENCRYPTION_KEY, sync: false }
-      - { key: GITHUB_OAUTH_CLIENT_ID, sync: false }
-      - { key: GITHUB_OAUTH_CLIENT_SECRET, sync: false }
       - { key: BACKEND_URL, sync: false }
       - { key: DASHBOARD_URL, sync: false }
       - { key: ALLOWED_ORIGIN, sync: false }
+      - { key: GITHUB_OAUTH_CLIENT_ID, sync: false }
+      - { key: GITHUB_OAUTH_CLIENT_SECRET, sync: false }
       - { key: WEBHOOK_SECRET, sync: false }
       - { key: GEMINI_API_KEY, sync: false }
+      - { key: SCAN_INTERVAL, value: 5m }
+      - { key: AGENT_STALE_AFTER, value: 5m }
+      - { key: DB_MAX_CONNS, value: "5" }
+      - { key: GEMINI_MODEL, value: gemini-4-hydrogen }
+      - { key: GEMINI_FALLBACK_MODEL, value: gemini-3.5-flash-lite }

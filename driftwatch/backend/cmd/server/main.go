@@ -61,7 +61,7 @@ func run(cfg *config.Config) error {
 	slog.Info("migrations up to date")
 
 	// 2. Postgres pool.
-	db, err := store.Open(ctx, cfg.DatabaseURL)
+	db, err := store.Open(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		return err
 	}
@@ -92,9 +92,12 @@ func run(cfg *config.Config) error {
 
 	// 4. Integrations. Docker is never contacted from here: agents push state.
 	gh := ghclient.New(cfg.GitHubAPIBase, cfg.GitHubToken)
-	ai := gemini.New(cfg.GeminiAPIKey, cfg.GeminiModel, cfg.GeminiBase)
+	ai := gemini.New(gemini.Options{
+		APIKey: cfg.GeminiAPIKey, Model: cfg.GeminiModel, FallbackModel: cfg.GeminiFallbackModel,
+		API: cfg.GeminiAPI, EndpointOverride: cfg.GeminiBase,
+	})
 	if ai.Enabled() {
-		slog.Info("AI analysis enabled", "model", cfg.GeminiModel)
+		slog.Info("AI analysis enabled", "model", cfg.GeminiModel, "fallback", cfg.GeminiFallbackModel, "api", cfg.GeminiAPI)
 	} else {
 		slog.Info("AI analysis disabled (no GEMINI_API_KEY); using rule-based analysis")
 	}

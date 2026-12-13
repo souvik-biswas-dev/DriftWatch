@@ -23,8 +23,10 @@ type Config struct {
 	AllowedOrigin string
 	LogLevel      string
 
-	GeminiAPIKey string
-	GeminiModel  string
+	GeminiAPIKey        string
+	GeminiModel         string // primary model (default gemini-4-hydrogen)
+	GeminiFallbackModel string // tried if the primary fails (default gemini-3.5-flash-lite)
+	GeminiAPI           string // "interactions" (default) or "generatecontent"
 
 	// Operator-wide fallbacks; normally blank (per-project values are used).
 	GitHubToken       string
@@ -40,6 +42,10 @@ type Config struct {
 	// AgentStaleAfter: an agent silent for longer than this is "disconnected"
 	// and its stale cached state is no longer diffed.
 	AgentStaleAfter time.Duration
+
+	// DBMaxConns caps the Postgres pool. Keep it small on free tiers: Supabase's
+	// session pooler allows only a handful of client connections.
+	DBMaxConns int
 
 	// Test hooks; empty in production.
 	GitHubAPIBase string
@@ -63,8 +69,10 @@ func Load() (*Config, error) {
 		AllowedOrigin: get("ALLOWED_ORIGIN", "http://localhost:5173"),
 		LogLevel:      get("LOG_LEVEL", "info"),
 
-		GeminiAPIKey: os.Getenv("GEMINI_API_KEY"),
-		GeminiModel:  get("GEMINI_MODEL", "gemini-2.5-flash"),
+		GeminiAPIKey:        os.Getenv("GEMINI_API_KEY"),
+		GeminiModel:         get("GEMINI_MODEL", "gemini-4-hydrogen"),
+		GeminiFallbackModel: getOrEmpty("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite"),
+		GeminiAPI:           strings.ToLower(get("GEMINI_API", "interactions")),
 
 		GitHubToken:       os.Getenv("GITHUB_TOKEN"),
 		DiscordWebhookURL: os.Getenv("DISCORD_WEBHOOK_URL"),
@@ -76,6 +84,8 @@ func Load() (*Config, error) {
 
 		ScanInterval:    dur("SCAN_INTERVAL", 60*time.Second),
 		AgentStaleAfter: dur("AGENT_STALE_AFTER", 3*time.Minute),
+
+		DBMaxConns: intVal("DB_MAX_CONNS", 5),
 
 		GitHubAPIBase: os.Getenv("GITHUB_API_BASE"),
 		GeminiBase:    os.Getenv("GEMINI_BASE_URL"),
@@ -103,6 +113,21 @@ func Load() (*Config, error) {
 func get(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
+	}
+	return fallback
+}
+
+// getOrEmpty is like get, but an explicitly empty value (VAR=) disables the setting.
+func getOrEmpty(key, fallback string) string {
+	if v, set := os.LookupEnv(key); set {
+		return strings.TrimSpace(v)
+	}
+	return fallback
+}
+
+func intVal(key string, fallback int) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key))); err == nil && n > 0 {
+		return n
 	}
 	return fallback
 }
