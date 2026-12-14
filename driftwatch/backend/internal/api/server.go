@@ -53,6 +53,7 @@ func NewRouter(d Deps) *gin.Engine {
 		c.JSON(200, gin.H{"service": "driftwatch-backend", "status": "ok", "docs": "https://github.com/souvik-biswas-dev/driftwatch"})
 	})
 	r.GET("/health", func(c *gin.Context) { c.JSON(200, gin.H{"status": "ok"}) })
+	r.HEAD("/health", func(c *gin.Context) { c.Status(200) })
 	r.GET("/status", s.status)
 
 	api := r.Group("/api", maxBody(1<<20))
