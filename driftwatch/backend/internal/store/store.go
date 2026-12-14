@@ -37,14 +37,17 @@ func connConfig(dsn string) (*pgxpool.Config, error) {
 	return cfg, nil
 }
 
-// Open creates the pool and verifies connectivity.
-func Open(ctx context.Context, dsn string) (*Store, error) {
+// Open creates the pool (at most maxConns connections) and verifies connectivity.
+func Open(ctx context.Context, dsn string, maxConns int) (*Store, error) {
 	cfg, err := connConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse DATABASE_URL: %w", err)
 	}
-	cfg.MaxConns = 10
-	cfg.MinConns = 2
+	if maxConns < 1 {
+		maxConns = 5
+	}
+	cfg.MaxConns = int32(maxConns)
+	cfg.MinConns = 1
 	cfg.MaxConnLifetime = 30 * time.Minute
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.HealthCheckPeriod = time.Minute
