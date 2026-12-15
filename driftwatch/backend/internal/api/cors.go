@@ -29,7 +29,7 @@ func CORS(allowedOrigin string) gin.HandlerFunc {
 				}
 			}
 		}
-		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-DriftWatch-Secret, X-DriftWatch-Agent-Key")
 		h.Set("Access-Control-Max-Age", "300")
 		if c.Request.Method == http.MethodOptions {

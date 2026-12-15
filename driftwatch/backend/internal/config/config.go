@@ -43,6 +43,14 @@ type Config struct {
 	// and its stale cached state is no longer diffed.
 	AgentStaleAfter time.Duration
 
+	// Email alerts (Brevo transactional API over HTTPS; SMTP is blocked on free hosts).
+	BrevoAPIKey             string
+	EmailFrom               string // verified sender address
+	EmailFromName           string
+	EmailMinSeverity        string // info | warning | critical: lowest severity worth an email
+	EmailDailyLimit         int    // all projects together; Brevo's free plan allows 300/day
+	EmailProjectHourlyLimit int
+
 	// DBMaxConns caps the Postgres pool. Keep it small on free tiers: Supabase's
 	// session pooler allows only a handful of client connections.
 	DBMaxConns int
@@ -50,6 +58,7 @@ type Config struct {
 	// Test hooks; empty in production.
 	GitHubAPIBase string
 	GeminiBase    string
+	BrevoBase     string
 }
 
 // OAuthEnabled reports whether GitHub sign-in is configured.
@@ -85,10 +94,18 @@ func Load() (*Config, error) {
 		ScanInterval:    dur("SCAN_INTERVAL", 60*time.Second),
 		AgentStaleAfter: dur("AGENT_STALE_AFTER", 3*time.Minute),
 
+		BrevoAPIKey:             os.Getenv("BREVO_API_KEY"),
+		EmailFrom:               strings.TrimSpace(os.Getenv("EMAIL_FROM")),
+		EmailFromName:           get("EMAIL_FROM_NAME", "DriftWatch"),
+		EmailMinSeverity:        strings.ToLower(get("EMAIL_MIN_SEVERITY", "warning")),
+		EmailDailyLimit:         intVal("EMAIL_DAILY_LIMIT", 200),
+		EmailProjectHourlyLimit: intVal("EMAIL_PROJECT_HOURLY_LIMIT", 6),
+
 		DBMaxConns: intVal("DB_MAX_CONNS", 5),
 
 		GitHubAPIBase: os.Getenv("GITHUB_API_BASE"),
 		GeminiBase:    os.Getenv("GEMINI_BASE_URL"),
+		BrevoBase:     os.Getenv("BREVO_BASE_URL"),
 	}
 	if c.ScanInterval < 5*time.Second {
 		c.ScanInterval = 5 * time.Second

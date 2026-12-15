@@ -20,6 +20,7 @@ import (
 	"github.com/souvik-biswas-dev/driftwatch/internal/gemini"
 	"github.com/souvik-biswas-dev/driftwatch/internal/ghclient"
 	"github.com/souvik-biswas-dev/driftwatch/internal/logx"
+	"github.com/souvik-biswas-dev/driftwatch/internal/mailer"
 	"github.com/souvik-biswas-dev/driftwatch/internal/scheduler"
 	"github.com/souvik-biswas-dev/driftwatch/internal/store"
 )
@@ -102,10 +103,22 @@ func run(cfg *config.Config) error {
 		slog.Info("AI analysis disabled (no GEMINI_API_KEY); using rule-based analysis")
 	}
 
+	mail := mailer.New(mailer.Options{
+		APIKey: cfg.BrevoAPIKey, From: cfg.EmailFrom, FromName: cfg.EmailFromName, Endpoint: cfg.BrevoBase,
+	})
+	if mail.Enabled() {
+		slog.Info("email alerts enabled (Brevo)", "from", cfg.EmailFrom, "min_severity", cfg.EmailMinSeverity,
+			"daily_limit", cfg.EmailDailyLimit, "project_hourly_limit", cfg.EmailProjectHourlyLimit)
+	} else {
+		slog.Info("email alerts disabled (set BREVO_API_KEY and EMAIL_FROM to enable)")
+	}
+
 	// 5. Scheduler.
 	sched := scheduler.New(scheduler.Deps{
 		Store: db, Cache: kv, Box: box, GitHub: gh, AI: ai,
 		Discord: discord.New(cfg.DiscordWebhookURL), Interval: cfg.ScanInterval, AgentStaleAfter: cfg.AgentStaleAfter,
+		Mail: mail, DashboardURL: cfg.DashboardURL, EmailMinSeverity: cfg.EmailMinSeverity,
+		EmailDailyLimit: cfg.EmailDailyLimit, EmailProjectHourlyLimit: cfg.EmailProjectHourlyLimit,
 	})
 	if err := sched.LoadAll(ctx); err != nil {
 		slog.Error("load projects", "error", err)
@@ -115,7 +128,7 @@ func run(cfg *config.Config) error {
 	// 6. HTTP.
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           api.NewRouter(api.Deps{Cfg: cfg, Store: db, Cache: kv, Box: box, Sched: sched, GH: gh}),
+		Handler:           api.NewRouter(api.Deps{Cfg: cfg, Store: db, Cache: kv, Box: box, Sched: sched, GH: gh, Mail: mail}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

@@ -83,6 +83,7 @@ Tests: `make test` (race detector on). Production deploy: see `deploy/README.md`
 | `WEBHOOK_SECRET` | optional | shared with the Cloudflare worker |
 | `GEMINI_API_KEY` | optional | AI summaries (rule-based otherwise) |
 | `GEMINI_MODEL` (`gemini-4-hydrogen`), `GEMINI_FALLBACK_MODEL` (`gemini-3.5-flash-lite`), `GEMINI_API` (`interactions` \| `generatecontent`) | optional | model selection; the fallback is tried if the primary fails |
+| `BREVO_API_KEY`, `EMAIL_FROM`, `EMAIL_FROM_NAME`, `EMAIL_MIN_SEVERITY` (`warning`), `EMAIL_DAILY_LIMIT` (200), `EMAIL_PROJECT_HOURLY_LIMIT` (6) | optional | email alerts via Brevo's HTTPS API; empty key = off |
 | `DB_MAX_CONNS` (5) | optional | Postgres pool size (keep small on Supabase free) |
 | `SCAN_INTERVAL` (60s), `AGENT_STALE_AFTER` (3m), `LOG_LEVEL`, `PORT` | optional | tuning |
 
@@ -99,6 +100,8 @@ All responses: `{ "data": …, "message": … }` or `{ "error": …, "code": …
 | GET | `/api/me` | JWT |
 | POST/GET | `/api/projects` | JWT (create returns `agent_key` once) |
 | GET/DELETE | `/api/projects/:id` | JWT, owner only |
+| PATCH | `/api/projects/:id` (`{"email_alerts": true}`) | JWT, owner |
+| POST | `/api/projects/:id/test-email` | JWT, owner (3 per 10 min) |
 | POST | `/api/projects/:id/rotate-agent-key` | JWT, owner |
 | POST | `/api/projects/:id/scan` | JWT, owner (forces a rescan) |
 | GET | `/api/projects/:id/drifts?status=open\|resolved&limit&offset` | JWT, owner (open first) |
@@ -124,6 +127,7 @@ driftwatch/
 │       ├── compose          compose parser, ${VAR} interpolation
 │       ├── ports            canonical port mappings
 │       ├── store            pgx queries + embedded migrations (golang-migrate compatible)
+│       ├── mailer           Brevo client + email templates
 │       ├── ghclient gemini discord cache crypto auth config model logx agent
 ├── dashboard/               SvelteKit (unchanged API contract)
 └── webhook-worker/          Cloudflare Worker (HMAC-SHA256 verify → backend)

@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/souvik-biswas-dev/driftwatch/internal/discord"
+	"github.com/souvik-biswas-dev/driftwatch/internal/mailer"
 	"github.com/souvik-biswas-dev/driftwatch/internal/model"
 	"github.com/souvik-biswas-dev/driftwatch/internal/store"
 )
@@ -55,6 +56,7 @@ type projectResponse struct {
 	LastScannedAt   *time.Time `json:"last_scanned_at"`
 	LastAgentSeenAt *time.Time `json:"last_agent_seen_at"`
 	AgentConnected  bool       `json:"agent_connected"`
+	EmailAlerts     bool       `json:"email_alerts"`
 }
 
 func (s *Server) toResponse(p *model.Project) projectResponse {
@@ -66,6 +68,7 @@ func (s *Server) toResponse(p *model.Project) projectResponse {
 		HasDiscordHook: p.DiscordWebhookURL != "",
 		CreatedAt:      p.CreatedAt, UpdatedAt: p.UpdatedAt, UserID: p.UserID,
 		LastScannedAt: p.LastScannedAt, LastAgentSeenAt: p.LastAgentSeenAt, AgentConnected: connected,
+		EmailAlerts: p.EmailAlerts,
 	}
 }
 
@@ -77,6 +80,8 @@ type createProjectIn struct {
 	ComposePath       string `json:"compose_path"`
 	GithubToken       string `json:"github_token"`
 	DiscordWebhookURL string `json:"discord_webhook_url"`
+	// EmailAlerts: nil means "on when the server can send email".
+	EmailAlerts *bool `json:"email_alerts"`
 }
 
 func (s *Server) createProject(c *gin.Context) {
@@ -134,6 +139,7 @@ func (s *Server) createProject(c *gin.Context) {
 		Name: in.Name, RepoOwner: in.RepoOwner, RepoName: in.RepoName, RepoBranch: in.RepoBranch,
 		ComposePath: in.ComposePath, GithubTokenEnc: tokenEnc, DiscordWebhookURL: in.DiscordWebhookURL,
 		AgentKeyHash: HashAgentKey(key), UserID: userID(c),
+		EmailAlerts: s.emailEnabled() && (in.EmailAlerts == nil || *in.EmailAlerts),
 	})
 	if err != nil || p == nil {
 		slog.Error("create project", "error", err)
@@ -239,4 +245,68 @@ func (s *Server) scanNow(c *gin.Context) {
 	s.Sched.Register(p.ID)
 	s.Sched.Trigger(p.ID, true)
 	ok(c, 202, nil, "scan queued")
+}
+
+func (s *Server) emailEnabled() bool { return s.Mail != nil && s.Mail.Enabled() }
+
+type updateProjectIn struct {
+	EmailAlerts *bool `json:"email_alerts"`
+}
+
+// updateProject changes the settings that can be edited after creation.
+// Currently: email_alerts.
+func (s *Server) updateProject(c *gin.Context) {
+	p := s.ownedProject(c)
+	if p == nil {
+		return
+	}
+	var in updateProjectIn
+	if err := c.ShouldBindJSON(&in); err != nil || in.EmailAlerts == nil {
+		fail(c, 400, "email_alerts (boolean) is required", "VALIDATION_ERROR")
+		return
+	}
+	if *in.EmailAlerts && !s.emailEnabled() {
+		fail(c, 503, "email alerts are not configured on this server", "EMAIL_DISABLED")
+		return
+	}
+	if _, err := s.Store.SetEmailAlerts(c.Request.Context(), p.ID, userID(c), *in.EmailAlerts); err != nil {
+		fail(c, 500, "could not update project", "UPDATE_ERROR")
+		return
+	}
+	p.EmailAlerts = *in.EmailAlerts
+	ok(c, 200, s.toResponse(p), "project updated")
+}
+
+// testEmail sends a test message to the owner's account email so they can
+// confirm delivery before relying on alerts.
+func (s *Server) testEmail(c *gin.Context) {
+	p := s.ownedProject(c)
+	if p == nil {
+		return
+	}
+	if !s.emailEnabled() {
+		fail(c, 503, "email alerts are not configured on this server", "EMAIL_DISABLED")
+		return
+	}
+	if !s.testLimit.allow(userID(c)) {
+		fail(c, 429, "too many test emails; try again in a few minutes", "RATE_LIMITED")
+		return
+	}
+	prof, err := s.Store.UserProfile(c.Request.Context(), userID(c))
+	if err != nil || prof == nil {
+		fail(c, 500, "could not load your account", "INTERNAL")
+		return
+	}
+	if prof.Email == "" {
+		fail(c, 400, "your account has no email address; make a verified email available to GitHub and sign in again", "NO_EMAIL")
+		return
+	}
+	msg := mailer.TestEmail(p.Name)
+	msg.To = prof.Email
+	if err := s.Mail.Send(c.Request.Context(), msg); err != nil {
+		slog.Error("test email failed", "project_id", p.ID, "error", err)
+		fail(c, 502, "the email provider rejected the message; check BREVO_API_KEY and that EMAIL_FROM is a verified sender", "EMAIL_SEND_FAILED")
+		return
+	}
+	ok(c, 200, gin.H{"sent_to": prof.Email}, "test email sent")
 }

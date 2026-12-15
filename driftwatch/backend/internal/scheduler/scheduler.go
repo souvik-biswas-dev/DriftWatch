@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/souvik-biswas-dev/driftwatch/internal/diff"
 	"github.com/souvik-biswas-dev/driftwatch/internal/discord"
 	"github.com/souvik-biswas-dev/driftwatch/internal/ghclient"
+	"github.com/souvik-biswas-dev/driftwatch/internal/mailer"
 	"github.com/souvik-biswas-dev/driftwatch/internal/model"
 	"github.com/souvik-biswas-dev/driftwatch/internal/store"
 )
@@ -31,14 +34,21 @@ const (
 	touchEvery  = 30 * time.Second
 )
 
-func liveKey(id string) string   { return "driftwatch:live:" + id }
-func hashKey(id string) string   { return "driftwatch:hash:v3:" + id }
-func aiKey(id, fp string) string { return "driftwatch:ai:" + id + ":" + fp }
+func liveKey(id string) string    { return "driftwatch:live:" + id }
+func hashKey(id string) string    { return "driftwatch:hash:v3:" + id }
+func aiKey(id, fp string) string  { return "driftwatch:ai:" + id + ":" + fp }
+func offlineKey(id string) string { return "driftwatch:offline:" + id }
 
 // Analyzer is the optional LLM.
 type Analyzer interface {
 	Enabled() bool
 	Analyze(ctx context.Context, drifts []model.Drift) (*model.Analysis, error)
+}
+
+// Mailer sends email (implemented by *mailer.Client; faked in tests).
+type Mailer interface {
+	Enabled() bool
+	Send(ctx context.Context, m mailer.Message) error
 }
 
 // Deps are the scheduler's collaborators.
@@ -51,6 +61,13 @@ type Deps struct {
 	Discord         *discord.Client
 	Interval        time.Duration
 	AgentStaleAfter time.Duration
+
+	// Email alerts (all optional; Mail == nil or !Enabled() turns them off).
+	Mail                    Mailer
+	DashboardURL            string
+	EmailMinSeverity        string // lowest severity that triggers an email (default "warning")
+	EmailDailyLimit         int    // across all projects (default 200)
+	EmailProjectHourlyLimit int    // per project (default 6)
 }
 
 // Scheduler owns one worker per project.
@@ -67,6 +84,9 @@ type Scheduler struct {
 	memMu sync.Mutex
 	mem   map[string]liveEntry // fallback when Redis is unavailable
 	touch map[string]time.Time
+
+	bootAt     time.Time
+	ownerEmail func(ctx context.Context, p *model.Project) (email string) // overridable in tests
 }
 
 type worker struct {
@@ -89,7 +109,18 @@ func New(d Deps) *Scheduler {
 	if d.AgentStaleAfter <= 0 {
 		d.AgentStaleAfter = 3 * time.Minute
 	}
-	return &Scheduler{d: d, workers: map[string]*worker{}, mem: map[string]liveEntry{}, touch: map[string]time.Time{}}
+	if d.EmailMinSeverity == "" {
+		d.EmailMinSeverity = model.SevWarning
+	}
+	if d.EmailDailyLimit <= 0 {
+		d.EmailDailyLimit = 200
+	}
+	if d.EmailProjectHourlyLimit <= 0 {
+		d.EmailProjectHourlyLimit = 6
+	}
+	s := &Scheduler{d: d, workers: map[string]*worker{}, mem: map[string]liveEntry{}, touch: map[string]time.Time{}, bootAt: time.Now()}
+	s.ownerEmail = s.lookupOwnerEmail
+	return s
 }
 
 // Start launches workers for every registered project and any added later.
@@ -290,8 +321,10 @@ func (s *Scheduler) scan(ctx context.Context, id string, force bool) error {
 	}
 	if age := time.Since(entry.ReceivedAt); age > s.d.AgentStaleAfter {
 		log.Debug("agent state is stale; skipping scan", "age", age.Round(time.Second).String())
+		s.maybeAlertOffline(ctx, p, age, log)
 		return nil
 	}
+	s.clearOffline(ctx, id) // the agent is reporting again; re-arm the offline alert
 
 	token := s.githubToken(ctx, p, log)
 	declared, staleErr, err := s.d.GitHub.FetchDeclared(ctx, p.RepoOwner, p.RepoName, p.RepoBranch, p.ComposePath, token, force)
@@ -387,11 +420,18 @@ func (s *Scheduler) analyzeAndAlert(ctx context.Context, p *model.Project, res *
 	if p.DiscordWebhookURL == "" {
 		log.Debug("no discord webhook configured")
 	}
-	if err := s.d.Discord.SendDriftAlert(ctx, p.DiscordWebhookURL, p.Name, analysis, fresh, len(res.Open)); err != nil {
-		return fmt.Errorf("discord alert: %w", err)
+	discordErr := s.d.Discord.SendDriftAlert(ctx, p.DiscordWebhookURL, p.Name, analysis, fresh, len(res.Open))
+	discordSent := discordErr == nil && p.DiscordWebhookURL != ""
+	// Email is independent of Discord: one channel failing must not block the other.
+	emailSent := s.emailDriftAlert(ctx, p, analysis, fresh, len(res.Open), log)
+
+	if discordSent || emailSent {
+		if err := s.d.Store.MarkAlerted(ctx, ids); err != nil {
+			log.Error("mark alerted", "error", err)
+		}
 	}
-	if p.DiscordWebhookURL != "" {
-		return s.d.Store.MarkAlerted(ctx, ids)
+	if discordErr != nil {
+		return fmt.Errorf("discord alert: %w", discordErr)
 	}
 	return nil
 }
@@ -442,4 +482,133 @@ func (s *Scheduler) githubToken(ctx context.Context, p *model.Project, log *slog
 		}
 	}
 	return ""
+}
+
+// ---- email alerts ---------------------------------------------------------------
+
+func (s *Scheduler) emailEnabled(p *model.Project) bool {
+	return s.d.Mail != nil && s.d.Mail.Enabled() && p.EmailAlerts
+}
+
+func (s *Scheduler) lookupOwnerEmail(ctx context.Context, p *model.Project) string {
+	if p.UserID == nil {
+		return ""
+	}
+	prof, err := s.d.Store.UserProfile(ctx, *p.UserID)
+	if err != nil || prof == nil {
+		return ""
+	}
+	return prof.Email
+}
+
+// emailDriftAlert emails the project owner about NEW drifts at or above the
+// configured severity. It returns true only if an email was actually sent.
+func (s *Scheduler) emailDriftAlert(ctx context.Context, p *model.Project, a *model.Analysis, fresh []model.Drift, totalOpen int, log *slog.Logger) bool {
+	if !s.emailEnabled(p) {
+		return false
+	}
+	min := model.SeverityRank(s.d.EmailMinSeverity)
+	var worthy []model.Drift
+	for _, d := range fresh {
+		if model.SeverityRank(d.Severity) >= min {
+			worthy = append(worthy, d)
+		}
+	}
+	if len(worthy) == 0 {
+		return false
+	}
+	to := s.ownerEmail(ctx, p)
+	if to == "" {
+		log.Warn("email alerts are on but the project owner has no email address on file")
+		return false
+	}
+	if !s.allowEmail(ctx, p.ID, log) {
+		return false
+	}
+	msg := mailer.DriftAlert(mailer.AlertData{
+		Project: p.Name, DashboardURL: s.projectURL(p.ID), Analysis: a, Fresh: worthy, TotalOpen: totalOpen,
+	})
+	msg.To = to
+	if err := s.d.Mail.Send(ctx, msg); err != nil {
+		log.Error("email alert failed", "error", err)
+		return false
+	}
+	log.Info("email alert sent", "drifts", len(worthy))
+	return true
+}
+
+// shouldAlertOffline decides whether an "agent offline" email is due. A grace
+// period after boot avoids a false alarm when the backend itself was down and
+// agents have not had time to reconnect yet.
+func shouldAlertOffline(sinceBoot, staleAfter time.Duration, alreadyAlerted bool) bool {
+	return !alreadyAlerted && sinceBoot > staleAfter
+}
+
+func (s *Scheduler) maybeAlertOffline(ctx context.Context, p *model.Project, silent time.Duration, log *slog.Logger) {
+	if !s.emailEnabled(p) {
+		return
+	}
+	_, already, err := s.d.Cache.Get(ctx, offlineKey(p.ID))
+	if err != nil {
+		return
+	}
+	if !shouldAlertOffline(time.Since(s.bootAt), s.d.AgentStaleAfter, already) {
+		return
+	}
+	// One attempt per outage, whether or not the send succeeds.
+	_ = s.d.Cache.Set(ctx, offlineKey(p.ID), "1", 7*24*time.Hour)
+
+	to := s.ownerEmail(ctx, p)
+	if to == "" || !s.allowEmail(ctx, p.ID, log) {
+		return
+	}
+	msg := mailer.AgentOffline(p.Name, s.projectURL(p.ID), silent)
+	msg.To = to
+	if err := s.d.Mail.Send(ctx, msg); err != nil {
+		log.Error("agent-offline email failed", "error", err)
+		return
+	}
+	log.Info("agent-offline email sent", "silent_for", silent.Round(time.Second).String())
+}
+
+func (s *Scheduler) clearOffline(ctx context.Context, id string) {
+	_ = s.d.Cache.Delete(ctx, offlineKey(id))
+}
+
+func (s *Scheduler) projectURL(id string) string {
+	if s.d.DashboardURL == "" {
+		return ""
+	}
+	return strings.TrimRight(s.d.DashboardURL, "/") + "/dashboard/" + id
+}
+
+// allowEmail enforces two budgets so a flapping container can't burn the free
+// Brevo quota: a per-project hourly cap and a global daily cap. Counters live
+// in the cache (approximate under concurrency, which is fine for a safety valve).
+func (s *Scheduler) allowEmail(ctx context.Context, projectID string, log *slog.Logger) bool {
+	now := time.Now().UTC()
+	dayKey := "driftwatch:mail:day:" + now.Format("20060102")
+	hourKey := "driftwatch:mail:p:" + projectID + ":" + now.Format("2006010215")
+
+	day, hour := s.counter(ctx, dayKey), s.counter(ctx, hourKey)
+	if day >= s.d.EmailDailyLimit {
+		log.Warn("daily email limit reached; skipping email", "limit", s.d.EmailDailyLimit)
+		return false
+	}
+	if hour >= s.d.EmailProjectHourlyLimit {
+		log.Warn("hourly email limit reached for this project; skipping email", "limit", s.d.EmailProjectHourlyLimit)
+		return false
+	}
+	_ = s.d.Cache.Set(ctx, dayKey, strconv.Itoa(day+1), 26*time.Hour)
+	_ = s.d.Cache.Set(ctx, hourKey, strconv.Itoa(hour+1), 2*time.Hour)
+	return true
+}
+
+func (s *Scheduler) counter(ctx context.Context, key string) int {
+	v, ok, err := s.d.Cache.Get(ctx, key)
+	if err != nil || !ok {
+		return 0
+	}
+	n, _ := strconv.Atoi(v)
+	return n
 }

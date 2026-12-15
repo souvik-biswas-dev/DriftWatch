@@ -101,6 +101,8 @@ export const api = {
 			body: JSON.stringify({ email, password })
 		}),
 
+	me: () => request<User>('/api/me'),
+
 	listProjects: () => request<Project[]>('/api/projects'),
 	getProject: (id: string) => request<ProjectDetail>(`/api/projects/${id}`),
 	createProject: async (input: CreateProjectInput): Promise<CreateProjectResult> => {
@@ -112,6 +114,10 @@ export const api = {
 		});
 		return { project: body.data as Project, agent_key: body.agent_key as string };
 	},
+	updateProject: (id: string, patch: { email_alerts: boolean }) =>
+		request<Project>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+	sendTestEmail: (id: string) =>
+		request<{ sent_to: string }>(`/api/projects/${id}/test-email`, { method: 'POST' }),
 	deleteProject: (id: string) =>
 		request<null>(`/api/projects/${id}`, { method: 'DELETE' }),
 

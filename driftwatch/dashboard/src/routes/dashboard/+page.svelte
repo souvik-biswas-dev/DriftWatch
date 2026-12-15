@@ -9,11 +9,16 @@
 	import { api, ApiClientError } from '$lib/api';
 	import { timeAgo } from '$lib/utils';
 	import Logo from '$lib/Logo.svelte';
-	import type { CreateProjectInput, Project } from '$lib/types';
+	import type { CreateProjectInput, Project, User } from '$lib/types';
 
 	let dialogOpen = false;
 	let submitting = false;
 	let projectName = '';
+
+	// Email alerts: the account email comes from GitHub; the server must have Brevo configured.
+	let me: User | null = null;
+	let emailAlerts = true;
+	$: canEmail = !!me?.email_enabled && !!me?.email;
 
 	// Repo picker state
 	type GHRepo = { full_name: string; name: string; owner: string; private: boolean; description: string };
@@ -111,7 +116,8 @@
 				name: projectName,
 				repo_owner: selectedRepo.owner,
 				repo_name: selectedRepo.name,
-				repo_branch: selectedBranch
+				repo_branch: selectedBranch,
+				email_alerts: canEmail && emailAlerts
 			});
 			projects.add(project);
 			toast.success(`Project "${project.name}" created`);
@@ -129,6 +135,7 @@
 
 	onMount(() => {
 		projects.load();
+		api.me().then((u) => (me = u)).catch(() => {});
 	});
 
 	$: state = $projects;
@@ -346,6 +353,21 @@
 								class="w-full rounded-md border border-neutral-800 bg-[#0a0a0a] px-3 py-2 font-mono text-sm text-white placeholder-neutral-600 focus:border-[#00ff88] focus:outline-none focus:ring-1 focus:ring-[#00ff88]/50"
 							/>
 						</div>
+					{/if}
+
+					{#if selectedRepo}
+						<label class="flex items-start gap-3 rounded-md border border-neutral-800 bg-[#0a0a0a] p-3 {canEmail ? 'cursor-pointer' : 'opacity-60'}">
+							<input type="checkbox" bind:checked={emailAlerts} disabled={!canEmail} class="mt-0.5 h-4 w-4 accent-[#00ff88]" />
+							<span class="min-w-0">
+								<span class="block font-mono text-xs uppercase tracking-widest text-neutral-300">Email me drift alerts</span>
+								<span class="mt-1 block truncate font-mono text-xs text-neutral-500">
+									{#if canEmail}to {me?.email}
+									{:else if me && !me.email_enabled}Not configured on this server
+									{:else if me}No email on your GitHub account
+									{:else}…{/if}
+								</span>
+							</span>
+						</label>
 					{/if}
 
 				</div>

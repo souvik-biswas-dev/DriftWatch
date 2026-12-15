@@ -10,6 +10,11 @@ export interface Project {
 	github_token_encrypted: string | null;
 	created_at: string;
 	updated_at: string;
+	// Added by the Go backend (all optional so older payloads still type-check).
+	last_scanned_at?: string | null;
+	last_agent_seen_at?: string | null;
+	agent_connected?: boolean;
+	email_alerts?: boolean;
 }
 
 export type DriftType =
@@ -49,6 +54,10 @@ export interface Snapshot {
 export interface User {
 	id: string;
 	email: string;
+	github_login?: string;
+	avatar_url?: string;
+	// true when the server has Brevo configured and can send alert emails
+	email_enabled?: boolean;
 }
 
 export interface LoginResponse {
@@ -67,6 +76,7 @@ export interface CreateProjectInput {
 	repo_name: string;
 	repo_branch: string;
 	github_token_encrypted?: string | null;
+	email_alerts?: boolean;
 }
 
 // The create-project response carries a one-time agent_key alongside the

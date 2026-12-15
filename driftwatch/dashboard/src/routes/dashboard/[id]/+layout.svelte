@@ -7,12 +7,15 @@
 
 	import { api, ApiClientError } from '$lib/api';
 	import { timeAgo } from '$lib/utils';
-	import type { Project, Snapshot, DriftEvent } from '$lib/types';
+	import type { Project, Snapshot, DriftEvent, User } from '$lib/types';
 
 	let project: Project | null = null;
 	let snapshot: Snapshot | null = null;
 	let drifts: DriftEvent[] = [];
 	let loading = true;
+	let me: User | null = null;
+	let emailBusy = false;
+	let testBusy = false;
 
 	// Route is /dashboard/[id], so params.id is always present at runtime; the
 	// ?? '' satisfies SvelteKit's string | undefined param typing.
@@ -21,7 +24,12 @@
 	async function load() {
 		loading = true;
 		try {
-			const [detail, ds] = await Promise.all([api.getProject(projectId), api.listDrifts(projectId)]);
+			const [detail, ds, u] = await Promise.all([
+				api.getProject(projectId),
+				api.listDrifts(projectId),
+				api.me().catch(() => null)
+			]);
+			me = u;
 			project = detail.project;
 			snapshot = detail.latest_snapshot;
 			drifts = ds ?? [];
@@ -32,6 +40,33 @@
 			drifts = [];
 		} finally {
 			loading = false;
+		}
+	}
+
+	async function toggleEmail() {
+		if (!project || emailBusy) return;
+		emailBusy = true;
+		try {
+			const updated = await api.updateProject(project.id, { email_alerts: !project.email_alerts });
+			project = { ...project, ...updated };
+			toast.success(project.email_alerts ? 'Email alerts on' : 'Email alerts off');
+		} catch (e) {
+			toast.error(e instanceof ApiClientError ? e.message : 'failed to update email alerts');
+		} finally {
+			emailBusy = false;
+		}
+	}
+
+	async function sendTest() {
+		if (!project || testBusy) return;
+		testBusy = true;
+		try {
+			const r = await api.sendTestEmail(project.id);
+			toast.success(`Test email sent to ${r.sent_to}`);
+		} catch (e) {
+			toast.error(e instanceof ApiClientError ? e.message : 'failed to send test email');
+		} finally {
+			testBusy = false;
 		}
 	}
 
@@ -111,7 +146,11 @@
 			<div class="rounded-lg border border-neutral-900 bg-[#111] p-4">
 				<div class="font-mono text-xs text-neutral-500">Last check</div>
 				<div class="mt-1 font-mono text-sm text-white">
-					{snapshot ? timeAgo(snapshot.taken_at) : 'never'}
+					{project?.last_scanned_at
+						? timeAgo(project.last_scanned_at)
+						: snapshot
+							? timeAgo(snapshot.taken_at)
+							: 'never'}
 				</div>
 			</div>
 
@@ -121,6 +160,57 @@
 					<div class="mt-1 truncate font-mono text-xs text-neutral-300" title="Live state pushed by the DriftWatch agent">
 						agent push
 					</div>
+				</div>
+
+				<div class="rounded-lg border border-neutral-900 bg-[#111] p-4">
+					<div class="font-mono text-xs text-neutral-500">Agent</div>
+					<div class="mt-1 flex items-center gap-2 font-mono text-xs {project.agent_connected ? 'text-green-400' : 'text-amber-400'}">
+						<span class="h-1.5 w-1.5 rounded-full {project.agent_connected ? 'bg-green-400' : 'bg-amber-400'}"></span>
+						{project.agent_connected ? 'connected' : project.last_agent_seen_at ? 'offline' : 'never connected'}
+					</div>
+					{#if project.last_agent_seen_at}
+						<div class="mt-1 font-mono text-xs text-neutral-600">last seen {timeAgo(project.last_agent_seen_at)}</div>
+					{/if}
+				</div>
+
+				<div class="rounded-lg border border-neutral-900 bg-[#111] p-4">
+					<div class="flex items-center justify-between">
+						<div class="font-mono text-xs text-neutral-500">Email alerts</div>
+						{#if me?.email_enabled && me?.email}
+							<button
+								type="button"
+								role="switch"
+								aria-checked={!!project.email_alerts}
+								aria-label="Toggle email alerts"
+								disabled={emailBusy}
+								on:click={toggleEmail}
+								class="relative h-5 w-9 rounded-full transition-colors disabled:opacity-50 {project.email_alerts ? 'bg-[#00ff88]' : 'bg-neutral-700'}"
+							>
+								<span class="absolute top-0.5 h-4 w-4 rounded-full bg-[#0a0a0a] transition-all {project.email_alerts ? 'left-[18px]' : 'left-0.5'}"></span>
+							</button>
+						{/if}
+					</div>
+					{#if !me}
+						<div class="mt-1 font-mono text-xs text-neutral-600">…</div>
+					{:else if !me.email_enabled}
+						<div class="mt-1 font-mono text-xs text-neutral-600">Not configured on this server</div>
+					{:else if !me.email}
+						<div class="mt-1 font-mono text-xs text-amber-400">No email on your GitHub account</div>
+					{:else}
+						<div class="mt-1 truncate font-mono text-xs text-neutral-300" title={me.email}>
+							{project.email_alerts ? `to ${me.email}` : 'off'}
+						</div>
+						{#if project.email_alerts}
+							<button
+								type="button"
+								on:click={sendTest}
+								disabled={testBusy}
+								class="mt-3 rounded border border-neutral-800 px-2 py-1 font-mono text-xs text-neutral-300 transition-colors hover:border-[#00ff88] hover:text-[#00ff88] disabled:opacity-50"
+							>
+								{testBusy ? 'Sending…' : 'Send test email'}
+							</button>
+						{/if}
+					{/if}
 				</div>
 			{/if}
 		</div>
