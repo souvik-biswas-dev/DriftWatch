@@ -162,6 +162,8 @@ type Project struct {
 	UserID            *string    `json:"user_id"`
 	LastScannedAt     *time.Time `json:"last_scanned_at"`
 	LastAgentSeenAt   *time.Time `json:"last_agent_seen_at"`
+	// EmailAlerts: send drift/offline alerts to the owner's account email.
+	EmailAlerts bool `json:"email_alerts"`
 }
 
 // User is an account (GitHub OAuth, or legacy email/password).

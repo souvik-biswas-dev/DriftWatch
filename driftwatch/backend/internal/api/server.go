@@ -16,6 +16,7 @@ import (
 	"github.com/souvik-biswas-dev/driftwatch/internal/config"
 	"github.com/souvik-biswas-dev/driftwatch/internal/crypto"
 	"github.com/souvik-biswas-dev/driftwatch/internal/ghclient"
+	"github.com/souvik-biswas-dev/driftwatch/internal/mailer"
 	"github.com/souvik-biswas-dev/driftwatch/internal/scheduler"
 	"github.com/souvik-biswas-dev/driftwatch/internal/store"
 )
@@ -28,12 +29,14 @@ type Deps struct {
 	Box   *crypto.Box
 	Sched *scheduler.Scheduler
 	GH    *ghclient.Client
+	Mail  *mailer.Client // optional; nil or !Enabled() turns email features off
 }
 
 // Server holds handler state.
 type Server struct {
 	Deps
 	authLimit *limiter
+	testLimit *limiter // "send test email" per user
 	http      *http.Client
 }
 
@@ -41,7 +44,7 @@ const uidKey = "uid"
 
 // NewRouter builds the Gin engine.
 func NewRouter(d Deps) *gin.Engine {
-	s := &Server{Deps: d, authLimit: newLimiter(10, time.Minute), http: &http.Client{Timeout: 15 * time.Second}}
+	s := &Server{Deps: d, authLimit: newLimiter(10, time.Minute), testLimit: newLimiter(3, 10*time.Minute), http: &http.Client{Timeout: 15 * time.Second}}
 
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -74,7 +77,9 @@ func NewRouter(d Deps) *gin.Engine {
 	authed.POST("/projects", s.createProject)
 	authed.GET("/projects", s.listProjects)
 	authed.GET("/projects/:id", s.getProject)
+	authed.PATCH("/projects/:id", s.updateProject)
 	authed.DELETE("/projects/:id", s.deleteProject)
+	authed.POST("/projects/:id/test-email", s.testEmail)
 	authed.POST("/projects/:id/rotate-agent-key", s.rotateAgentKey)
 	authed.POST("/projects/:id/scan", s.scanNow)
 	authed.GET("/projects/:id/drifts", s.listDrifts)

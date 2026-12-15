@@ -91,5 +91,9 @@ func (s *Server) me(c *gin.Context) {
 		fail(c, 404, "user not found", "NOT_FOUND")
 		return
 	}
-	ok(c, 200, p, "")
+	// email_enabled tells the dashboard whether this server can send alert emails.
+	ok(c, 200, gin.H{
+		"id": p.ID, "email": p.Email, "github_login": p.GithubLogin, "avatar_url": p.AvatarURL,
+		"email_enabled": s.emailEnabled(),
+	}, "")
 }

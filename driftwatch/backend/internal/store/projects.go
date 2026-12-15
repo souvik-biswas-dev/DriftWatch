@@ -11,13 +11,13 @@ import (
 
 const projectCols = `id::text, name, repo_owner, repo_name, repo_branch, compose_path,
 	github_token_encrypted, agent_key_hash, discord_webhook_url,
-	created_at, updated_at, user_id::text, last_scanned_at, last_agent_seen_at`
+	created_at, updated_at, user_id::text, last_scanned_at, last_agent_seen_at, email_alerts`
 
 func scanProject(row pgx.Row) (*model.Project, error) {
 	var p model.Project
 	err := row.Scan(&p.ID, &p.Name, &p.RepoOwner, &p.RepoName, &p.RepoBranch, &p.ComposePath,
 		&p.GithubTokenEnc, &p.AgentKeyHash, &p.DiscordWebhookURL,
-		&p.CreatedAt, &p.UpdatedAt, &p.UserID, &p.LastScannedAt, &p.LastAgentSeenAt)
+		&p.CreatedAt, &p.UpdatedAt, &p.UserID, &p.LastScannedAt, &p.LastAgentSeenAt, &p.EmailAlerts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -52,17 +52,18 @@ type NewProject struct {
 	DiscordWebhookURL                                  string
 	AgentKeyHash                                       string
 	UserID                                             string
+	EmailAlerts                                        bool
 }
 
 // CreateProject inserts a project (token, webhook and agent-key hash included).
 func (s *Store) CreateProject(ctx context.Context, n NewProject) (*model.Project, error) {
 	return scanProject(s.pool.QueryRow(ctx,
 		`INSERT INTO projects (name, repo_owner, repo_name, repo_branch, compose_path,
-			github_token_encrypted, discord_webhook_url, agent_key_hash, user_id, docker_host)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::uuid,'')
+			github_token_encrypted, discord_webhook_url, agent_key_hash, user_id, docker_host, email_alerts)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::uuid,'',$10)
 		 RETURNING `+projectCols,
 		n.Name, n.RepoOwner, n.RepoName, n.RepoBranch, n.ComposePath,
-		n.GithubTokenEnc, n.DiscordWebhookURL, n.AgentKeyHash, n.UserID))
+		n.GithubTokenEnc, n.DiscordWebhookURL, n.AgentKeyHash, n.UserID, n.EmailAlerts))
 }
 
 // ProjectByID is an UNSCOPED lookup for the scheduler and webhook. HTTP
@@ -127,4 +128,12 @@ func (s *Store) TouchAgentSeen(ctx context.Context, id string) error {
 func (s *Store) TouchScanned(ctx context.Context, id string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE projects SET last_scanned_at = now() WHERE id = $1::uuid`, id)
 	return err
+}
+
+// SetEmailAlerts toggles email alerts. 0 rows = not the user's project.
+func (s *Store) SetEmailAlerts(ctx context.Context, id, userID string, on bool) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE projects SET email_alerts = $3, updated_at = now() WHERE id = $1::uuid AND user_id = $2::uuid`,
+		id, userID, on)
+	return tag.RowsAffected(), err
 }
