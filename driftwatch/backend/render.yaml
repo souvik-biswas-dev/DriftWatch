@@ -1,4 +1,4 @@
-# Reference Blueprint for the free-tier backend. The manual setup in SETUP.md
+# Reference Blueprint for the free-tier backend. The manual setup in docs/FREE_DEPLOYMENT.md
 # (New -> Web Service, Root Directory driftwatch/backend) is the documented path;
 # if you use this file, place it at the repo root and adjust paths/rootDir.
 services:

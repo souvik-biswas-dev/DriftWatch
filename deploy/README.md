@@ -154,3 +154,17 @@ These four must agree exactly, or sign-in breaks in ways that look like CORS bug
 3. `DASHBOARD_URL` = the Pages URL the callback redirects back to
 4. `ALLOWED_ORIGIN` = the Pages origin the browser sends (a trailing slash is
    tolerated; a wrong scheme or host is not)
+
+---
+
+## Optional integrations
+
+Set these in `deploy/.env`; leave them empty to disable.
+
+| Feature | Variables |
+|---|---|
+| AI explanations | `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-4-hydrogen`), `GEMINI_FALLBACK_MODEL` (default `gemini-3.5-flash-lite`) |
+| Email alerts (Brevo, HTTPS API) | `BREVO_API_KEY`, `EMAIL_FROM` (a sender verified in Brevo), `EMAIL_FROM_NAME` |
+| Instant scans on `git push` | `WEBHOOK_SECRET` plus the Cloudflare worker (see `driftwatch/webhook-worker`) |
+
+On a VPS you can send mail over SMTP-blocked networks too, because the backend uses Brevo's HTTPS API. Alert setup details: [docs/FREE_DEPLOYMENT.md](../docs/FREE_DEPLOYMENT.md#11-email-alerts-optional-brevo-free-plan). Run the agent on each host you want to watch with [`agent/docker-compose.agent.yml`](agent/docker-compose.agent.yml).
